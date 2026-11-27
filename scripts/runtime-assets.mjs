@@ -27,6 +27,20 @@ export const DARWIN_FILES = {
   'bdms.node': 'bb8858680af4360d4da706caccfbbc73cfdf3f8cafebcb4f521ca7b782cb4bb2',
   'libMetaSecML.dylib': '078db186b335c8400f5b8bb48762ef8ac36ff055f60576775a4334587bba760c',
 }
+// Official arm64 archive from the same 3.7.0 update feed; the pair inside is
+// pinned separately by DARWIN_FILES, so the archive hash only guards transfer.
+export const DARWIN_ARM64_DOWNLOAD = {
+  url: 'https://lf-luna-release.qishui.com/obj/luna-release/3.7.0/452316191/SodaMusic-v3.7.0-official-darwin_arm64.tgz',
+  sha256: '40c6bc80aa32cd1d5c76ad1b05bccc67e5ec22cf779b6dc3617ee5432b88ee04',
+}
+const DARWIN_MEMBERS = {
+  'app.asar.unpacked/bdms.node': 'bdms.node',
+  'app.asar.unpacked/libMetaSecML.dylib': 'libMetaSecML.dylib',
+}
+export const DARWIN_ARCHIVES = {
+  arm64: { download: DARWIN_ARM64_DOWNLOAD, files: DARWIN_FILES, members: DARWIN_MEMBERS },
+  amd64: { download: DARWIN_AMD64_DOWNLOAD, files: DARWIN_AMD64_FILES, members: DARWIN_MEMBERS },
+}
 export const WINDOWS_DOWNLOADS = [
   {
     url: 'https://lf-luna-release.qishui.com/obj/luna-release/3.7.0/452316191/SodaMusic-v3.7.0-official-win32_x64.tgz',

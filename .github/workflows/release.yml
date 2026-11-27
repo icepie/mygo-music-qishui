@@ -1,0 +1,167 @@
+name: Build and Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Tests
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: |
+            native/login/go.sum
+            native/worker/go.sum
+            native/windows-runner/go.sum
+      - name: Show toolchain
+        run: node -p "process.platform + '-' + process.arch" && node -v && go version
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+  darwin:
+    name: macOS packages
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: |
+            native/login/go.sum
+            native/worker/go.sum
+            native/windows-runner/go.sum
+      - name: Require an arm64 macOS runner
+        run: test "$(node -p 'process.platform')" = darwin && test "$(node -p 'process.arch')" = arm64
+      - run: npm ci --no-audit --no-fund
+      - name: Fetch official 3.7.0 SDK (arm64)
+        run: node scripts/prepare-darwin.mjs arm64 "$RUNNER_TEMP/sdk-arm64"
+      - name: Fetch official 3.7.0 SDK (amd64)
+        run: node scripts/prepare-darwin.mjs amd64 "$RUNNER_TEMP/sdk-amd64"
+      - name: Package darwin-arm64
+        env:
+          QISHUI_NATIVE_DIR: ${{ runner.temp }}/sdk-arm64
+        run: |
+          node scripts/package.mjs --target darwin-arm64
+          mkdir -p out
+          version=$(node -p "require('./plugin.json').version")
+          cp "$(ls -t dist/plugin-darwin-arm64-${version}-*.zip | grep -v -- '-validation.zip$' | head -1)" out/plugin-darwin-arm64.zip
+      - name: Package darwin-amd64
+        env:
+          QISHUI_DARWIN_AMD64_NATIVE_DIR: ${{ runner.temp }}/sdk-amd64
+        run: |
+          node scripts/package.mjs --target darwin-amd64
+          mkdir -p out
+          version=$(node -p "require('./plugin.json').version")
+          cp "$(ls -t dist/plugin-darwin-amd64-${version}-*.zip | grep -v -- '-validation.zip$' | head -1)" out/plugin-darwin-amd64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-darwin
+          path: out/*.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: |
+            native/login/go.sum
+            native/worker/go.sum
+            native/windows-runner/go.sum
+      - run: npm ci --no-audit --no-fund
+      - name: Install Zig 0.15.2
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/zig.tar.xz" https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/zig-x86_64-linux-0.15.2/zig" version
+          echo "QISHUI_ZIG=$RUNNER_TEMP/zig-x86_64-linux-0.15.2/zig" >> "$GITHUB_ENV"
+      - name: Fetch official 3.7.0 SDK (x64 PE)
+        run: node scripts/prepare-windows.mjs "$RUNNER_TEMP/sdk-win"
+      - name: Package windows-amd64
+        env:
+          QISHUI_WINDOWS_ASSETS: ${{ runner.temp }}/sdk-win
+        run: |
+          node scripts/package.mjs --target windows-amd64
+          mkdir -p out
+          version=$(node -p "require('./plugin.json').version")
+          cp "$(ls -t dist/plugin-windows-amd64-${version}-*.zip | grep -v -- '-validation.zip$' | head -1)" out/plugin-windows-amd64.zip
+      - name: Package windows-arm64
+        env:
+          QISHUI_WINDOWS_ASSETS: ${{ runner.temp }}/sdk-win
+        run: |
+          node scripts/package.mjs --target windows-arm64
+          mkdir -p out
+          version=$(node -p "require('./plugin.json').version")
+          cp "$(ls -t dist/plugin-windows-arm64-${version}-*.zip | grep -v -- '-validation.zip$' | head -1)" out/plugin-windows-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-windows
+          path: out/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [test, darwin, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          find artifacts -name 'plugin-*.zip' -type f -exec cp {} release/ \;
+          ls -l release
+          version=$(node -p "require('./plugin.json').version")
+          {
+            echo "Fork build of \`lane128/mygo-music-qishui\` at commit \`${GITHUB_SHA}\`, plugin version \`${version}\`."
+            echo
+            echo "| 设备 | 安装包 |"
+            echo "| --- | --- |"
+            echo "| Apple Silicon Mac | \`plugin-darwin-arm64.zip\` |"
+            echo "| Intel Mac | \`plugin-darwin-amd64.zip\` |"
+            echo "| Windows x64 | \`plugin-windows-amd64.zip\` |"
+            echo "| Windows ARM64 | \`plugin-windows-arm64.zip\` |"
+            echo
+            echo "Linux: 官方汽水 PC 客户端只有 macOS 与 Windows 版本，应用签名组件 \`bdms.node\` 没有 Linux 构建，插件在 Linux 无法登录与播放，因此不提供 Linux 安装包。"
+          } > release-notes.md
+          gh release create "$GITHUB_REF_NAME" release/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "${GITHUB_REF_NAME#v}" \
+            --notes-file release-notes.md
