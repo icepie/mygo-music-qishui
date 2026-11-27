@@ -10,18 +10,21 @@ import { buildNative, goCommand } from './build-native.mjs'
 await import('./build.mjs')
 const root = fileURLToPath(new URL('..', import.meta.url))
 const args = process.argv.slice(2)
-if (args.length && (args.length !== 2 || args[0] !== '--target')) throw new Error('Usage: npm run package -- [--target darwin-arm64|darwin-amd64|windows-amd64|windows-arm64]')
+if (args.length && (args.length !== 2 || args[0] !== '--target')) throw new Error('Usage: npm run package -- [--target darwin-arm64|darwin-amd64|windows-amd64|windows-arm64|linux-amd64]')
 const target = packageTarget(args[1])
-if (!target.windows && (process.platform !== 'darwin' || process.arch !== 'arm64')) throw new Error('The macOS native package must be built on macOS arm64')
-const macAssets = target.windows ? null : darwinAssets(target.arch)
-const inputs = target.windows ? process.env.QISHUI_WINDOWS_ASSETS :
+// macOS packages carry the native signer; Windows and Linux both ship the
+// official Windows x64 pair, which Linux runs under Wine.
+const portable = target.windows || target.linux
+if (!portable && (process.platform !== 'darwin' || process.arch !== 'arm64')) throw new Error('The macOS native package must be built on macOS arm64')
+const macAssets = portable ? null : darwinAssets(target.arch)
+const inputs = portable ? process.env.QISHUI_WINDOWS_ASSETS :
   (target.arch === 'amd64' ? process.env.QISHUI_DARWIN_AMD64_NATIVE_DIR : undefined) || process.env.QISHUI_NATIVE_DIR
-if (!inputs || !path.isAbsolute(inputs)) throw new Error(target.windows ? 'Build requires QISHUI_WINDOWS_ASSETS; prepare verified native/audio assets first.' : 'Build requires QISHUI_NATIVE_DIR with the verified official 3.7.0 native pair.')
-const expected = target.windows ? WINDOWS_FILES : macAssets.files
+if (!inputs || !path.isAbsolute(inputs)) throw new Error(portable ? 'Build requires QISHUI_WINDOWS_ASSETS; prepare verified native/audio assets first.' : 'Build requires QISHUI_NATIVE_DIR with the verified official 3.7.0 native pair.')
+const expected = portable ? WINDOWS_FILES : macAssets.files
 for (const [name, hash] of Object.entries(expected)) {
   const bytes = await readFile(path.join(inputs, name))
   checkDigest(bytes, hash, name)
-  if (target.windows && /\.(?:exe|dll|node)$/.test(name)) checkWindowsPE(bytes, name)
+  if (portable && /\.(?:exe|dll|node)$/.test(name)) checkWindowsPE(bytes, name)
 }
 const manifest = JSON.parse(await readFile(path.join(root, 'plugin.json'), 'utf8'))
 await mkdir(path.join(root, 'dist'), { recursive: true })
@@ -48,6 +51,15 @@ try {
     checkWindowsPE(bytes, 'windows-runner.exe', target.arch)
     await writeFile(path.join(native, 'BUILD.json'), JSON.stringify({ ...generated.images, 'windows-runner.exe': sha256(bytes) }, null, 2) + '\n')
     await cp(path.join(goCommand(runnerModule, target, ['list', '-m', '-f', '{{.Dir}}', 'golang.org/x/sys']), 'LICENSE'), path.join(native, 'X-SYS-LICENSE'))
+  } else if (target.linux) {
+    for (const name of Object.keys(WINDOWS_FILES)) await cp(path.join(inputs, name), path.join(native, name))
+    await writeFile(path.join(native, 'SOURCES.json'), JSON.stringify(WINDOWS_DOWNLOADS, null, 2) + '\n')
+    await writeFile(path.join(native, 'WINE.json'), JSON.stringify({
+      requirement: 'wine',
+      signer: 'windows-amd64 qishui-sign.exe',
+      note: 'The official 3.7.0 SDK has no Linux build; the signer runs under Wine in a private temporary directory.',
+    }, null, 2) + '\n')
+    await writeFile(path.join(native, 'BUILD.json'), JSON.stringify(generated.images, null, 2) + '\n')
   } else {
     for (const name of Object.keys(macAssets.files)) await cp(path.join(inputs, name), path.join(native, name))
     if (target.arch === 'amd64') await writeFile(path.join(native, 'SOURCES.json'), JSON.stringify([DARWIN_AMD64_DOWNLOAD], null, 2) + '\n')

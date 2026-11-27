@@ -5,5 +5,8 @@ import { error } from './protocol.mjs'
 export function signedClient(platform = 'darwin') {
   if (platform === 'windows' || platform === 'win32') return { device_platform: 'windows', device_type: 'Windows', os_version: 'Windows 10' }
   if (platform === 'darwin') return { device_platform: 'mac', device_type: 'Mac', os_version: 'darwin' }
+  // Linux runs the Windows x64 signer under Wine, so the signed request must
+  // carry the same desktop-client identity the SDK signs for.
+  if (platform === 'linux') return { device_platform: 'windows', device_type: 'Windows', os_version: 'Windows 10' }
   throw error('setup')
 }

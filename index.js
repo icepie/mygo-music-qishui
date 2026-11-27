@@ -170,6 +170,7 @@ function stringifyBody(value) {
 function signedClient(platform = "darwin") {
   if (platform === "windows" || platform === "win32") return { device_platform: "windows", device_type: "Windows", os_version: "Windows 10" };
   if (platform === "darwin") return { device_platform: "mac", device_type: "Mac", os_version: "darwin" };
+  if (platform === "linux") return { device_platform: "windows", device_type: "Windows", os_version: "Windows 10" };
   throw error("setup");
 }
 
@@ -1804,7 +1805,7 @@ function startHelper() {
         }
         if (!frame.ok) {
           const messages = {
-            setup: "插件组件无法启动，请重新安装完整的插件 ZIP。",
+            setup: host.platform === "linux" ? "插件组件无法启动，请确认已安装 Wine 后重试，或重新安装完整的插件 ZIP。" : "插件组件无法启动，请重新安装完整的插件 ZIP。",
             signature: "汽水签名未生成，请检查插件组件版本。",
             rateLimit: "汽水请求过于频繁，请稍后重试。",
             verify: "汽水要求额外验证，请先在官方 App 完成验证后重试。",

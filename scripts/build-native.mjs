@@ -20,8 +20,10 @@ export async function buildNative(destination, { target: name, zig = process.env
   const bin = path.join(destination, 'bin'), native = path.join(destination, 'runtime/native')
   await mkdir(bin, { recursive: true }); await mkdir(native, { recursive: true })
   const extension = target.windows ? '.exe' : ''
+  // Linux hosts the Windows x64 signer and runs it under Wine; the helper stays ELF.
+  const signerExtension = target.windows || target.linux ? '.exe' : ''
   const workerName = `qishui-helper-${target.platform}-${target.arch}${extension}`
-  const worker = path.join(bin, workerName), signer = path.join(native, 'qishui-sign' + extension)
+  const worker = path.join(bin, workerName), signer = path.join(native, 'qishui-sign' + signerExtension)
   // The QR verification window runs on WebKit and WebView2, not Linux.
   const loginName = `qishui-helper-login-${target.platform}-${target.arch}${extension}`
   const login = ['darwin', 'windows'].includes(target.platform) ? path.join(bin, loginName) : null
@@ -34,8 +36,9 @@ export async function buildNative(destination, { target: name, zig = process.env
   if (login) {
     goCommand(path.join(project, 'native/login'), target, ['build', '-trimpath', '-buildvcs=false', '-ldflags=-s -w', '-o', login, '.']);
   }
-  const signerArch = target.windows ? 'amd64' : target.arch
-  await buildSigner({ platform: target.platform, arch: signerArch, output: signer, ...(zig ? { zig } : {}) })
+  const signerPlatform = target.windows || target.linux ? 'windows' : 'darwin'
+  const signerArch = signerPlatform === 'windows' ? 'amd64' : target.arch
+  await buildSigner({ platform: signerPlatform, arch: signerArch, output: signer, ...(zig ? { zig } : {}) })
   // Go's Intel Mach-O linker does not supply the arm64 linker's ad hoc signature.
   if (target.platform === 'darwin' && target.arch === 'amd64') {
     for (const output of [worker, login]) {
@@ -43,15 +46,21 @@ export async function buildNative(destination, { target: name, zig = process.env
       if (result.error || result.status !== 0) throw new Error('Intel native helper signing failed')
     }
   }
-  if (!target.windows) for (const output of [worker, signer, ...(login ? [login] : [])]) {
+  if (target.platform === 'darwin') for (const output of [worker, signer, ...(login ? [login] : [])]) {
     const result = spawnSync('/usr/bin/codesign', ['--verify', '--strict', output], { encoding: 'utf8' })
     if (result.error || result.status !== 0) throw new Error('Native executable signature verification failed')
   }
-  const images = { [workerName]: await readFile(worker), ['qishui-sign' + extension]: await readFile(signer) }
+  const images = { [workerName]: await readFile(worker), ['qishui-sign' + signerExtension]: await readFile(signer) }
   if (login) images[path.basename(login)] = await readFile(login)
   if (target.windows) for (const [name, bytes] of Object.entries(images)) checkWindowsPE(bytes, name, name === workerName || name === loginName ? target.arch : signerArch)
+  if (target.linux) checkWindowsPE(images['qishui-sign.exe'], 'qishui-sign.exe', 'amd64')
   const metadata = Object.fromEntries(Object.entries(images).map(([name, bytes]) => [name, sha256(bytes)]))
-  await writeFile(path.join(native, 'NATIVE-BUILD.json'), JSON.stringify({ platform: target.platform, arch: target.arch, signerArch, runtime: 'native; no Node executable', ...(target.windows && target.arch === 'arm64' ? { minimumWindows: '11', emulation: 'x64 signing subprocess' } : {}), images: metadata }, null, 2) + '\n', { flag: 'wx' })
+  await writeFile(path.join(native, 'NATIVE-BUILD.json'), JSON.stringify({
+    platform: target.platform, arch: target.arch, signerArch, runtime: 'native; no Node executable',
+    ...(target.windows && target.arch === 'arm64' ? { minimumWindows: '11', emulation: 'x64 signing subprocess' } : {}),
+    ...(target.linux ? { signerPlatform: 'windows-amd64', signerRuntime: 'wine; no Linux build of the official SDK' } : {}),
+    images: metadata,
+  }, null, 2) + '\n', { flag: 'wx' })
   return { target, worker, signer, images: metadata }
 }
 const entry = process.argv[1] && path.resolve(process.argv[1])

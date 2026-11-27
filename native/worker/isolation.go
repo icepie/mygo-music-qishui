@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -126,7 +127,7 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func runIsolated(ctx context.Context, command string, args []string, input []byte, limit int, scratch string, windows bool, operation string) ([]byte, error) {
+func runIsolated(ctx context.Context, command string, args []string, input []byte, limit int, scratch string, windows bool, operation string, env []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 22*time.Second)
 	defer cancel()
 	if ctx.Err() != nil {
@@ -140,6 +141,8 @@ func runIsolated(ctx context.Context, command string, args []string, input []byt
 			systemRoot = `C:\Windows`
 		}
 		cmd.Env = []string{"SystemRoot=" + systemRoot, "TEMP=" + scratch, "TMP=" + scratch}
+	} else if len(env) > 0 {
+		cmd.Env = env
 	} else {
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + scratch, "LANG=en_US.UTF-8"}
 	}
@@ -147,6 +150,10 @@ func runIsolated(ctx context.Context, command string, args []string, input []byt
 	diagnostics := &tailBuffer{limit: 4096}
 	cmd.Stderr = diagnostics
 	cmd.WaitDelay = 2500 * time.Millisecond
+	if runtime.GOOS == "linux" && len(env) > 0 {
+		// Wine leaves a per-prefix wineserver that inherits the output pipes.
+		cmd.WaitDelay = 500 * time.Millisecond
+	}
 	var mu sync.Mutex
 	var forced *time.Timer
 	if windows {
@@ -183,6 +190,10 @@ func runIsolated(ctx context.Context, command string, args []string, input []byt
 	if e != nil {
 		if windows && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 125 {
 			return nil, errSetup
+		}
+		// The signer already exited 0; only Wine's daemon held the output pipes.
+		if runtime.GOOS == "linux" && errors.Is(e, exec.ErrWaitDelay) && code == 0 && !output.overflow && ctx.Err() == nil {
+			return output.buf.Bytes(), nil
 		}
 		return nil, errUnavailable
 	}
@@ -223,7 +234,12 @@ func cleanupScratch(path string) error {
 }
 
 func isolatedNative(ctx context.Context, plugin, operation string, input []byte, limit int) (result []byte, resultErr error) {
-	if (runtime.GOOS != "darwin" && runtime.GOOS != "windows") || (runtime.GOARCH != "arm64" && runtime.GOARCH != "amd64") {
+	linux := runtime.GOOS == "linux"
+	if (runtime.GOOS != "darwin" && runtime.GOOS != "windows" && !linux) || (runtime.GOARCH != "arm64" && runtime.GOARCH != "amd64") {
+		return nil, errSetup
+	}
+	// Wine runs the Windows x64 signer only; no Linux ARM64 host is provisioned.
+	if linux && runtime.GOARCH != "amd64" {
 		return nil, errSetup
 	}
 	if ctx.Err() != nil {
@@ -254,11 +270,18 @@ func isolatedNative(ctx context.Context, plugin, operation string, input []byte,
 	var args, readable, files []string
 	switch operation {
 	case "sign":
-		executable, e = regular(filepath.Join(native, "qishui-sign"+ext))
-		if windows {
+		if linux {
+			// The official 3.7.0 SDK ships no Linux build; the Windows x64 pair
+			// runs under Wine inside the same private scratch directory.
+			executable, e = regular(filepath.Join(native, "qishui-sign.exe"))
 			files = []string{"bdms.node", "metasecml.dll"}
 		} else {
-			files = []string{"bdms.node", "libMetaSecML.dylib"}
+			executable, e = regular(filepath.Join(native, "qishui-sign"+ext))
+			if windows {
+				files = []string{"bdms.node", "metasecml.dll"}
+			} else {
+				files = []string{"bdms.node", "libMetaSecML.dylib"}
+			}
 		}
 	case "decode":
 		program := "qishui-helper-" + runtime.GOOS + "-" + runtime.GOARCH + ext
@@ -278,8 +301,8 @@ func isolatedNative(ctx context.Context, plugin, operation string, input []byte,
 		}
 		readable = append(readable, file)
 	}
-	if windows {
-		staged := filepath.Join(scratch, "worker.exe")
+	if operation == "sign" && (windows || linux) {
+		staged := filepath.Join(scratch, "worker"+ext)
 		if e = copyPrivate(executable, staged); e != nil {
 			return nil, e
 		}
@@ -290,14 +313,41 @@ func isolatedNative(ctx context.Context, plugin, operation string, input []byte,
 			}
 		}
 	}
-	command := "/usr/bin/sandbox-exec"
-	if windows {
+	var command string
+	var env []string
+	switch {
+	case windows:
 		command, e = regular(filepath.Join(native, "windows-runner.exe"))
 		if e != nil {
 			return nil, errSetup
 		}
 		args = append([]string{"--root", scratch, "--parent", strconv.Itoa(os.Getpid()), "--timeout-ms", "22000", "--", executable}, args...)
-	} else {
+	case linux:
+		if operation != "sign" {
+			// Own-code helpers run directly; only the official SDK needs Wine.
+			command = executable
+			env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + scratch, "LANG=en_US.UTF-8"}
+			break
+		}
+		wine, e := exec.LookPath("wine")
+		if e != nil {
+			return nil, errSetup
+		}
+		prefix, e := winePrefix()
+		if e != nil {
+			return nil, errSetup
+		}
+		env = wineEnvironment(scratch, prefix)
+		if bwrap, e := exec.LookPath("bwrap"); e == nil {
+			// Same network denial as the macOS sandbox; the SDK is offline-only.
+			command = bwrap
+			args = []string{"--die-with-parent", "--unshare-net", "--dev-bind", "/", "/", "--tmpfs", "/tmp", "--chdir", scratch, "--", wine, executable}
+		} else {
+			command = wine
+			args = []string{executable}
+		}
+	default:
+		command = "/usr/bin/sandbox-exec"
 		home, e := os.UserHomeDir()
 		if e != nil {
 			return nil, errSetup
@@ -308,7 +358,7 @@ func isolatedNative(ctx context.Context, plugin, operation string, input []byte,
 		}
 		args = append([]string{"-p", policy, executable}, args...)
 	}
-	result, e = runIsolated(ctx, command, args, input, limit, scratch, windows, operation)
+	result, e = runIsolated(ctx, command, args, input, limit, scratch, windows, operation, env)
 	if e != nil {
 		return nil, e
 	}
@@ -316,4 +366,49 @@ func isolatedNative(ctx context.Context, plugin, operation string, input []byte,
 		return nil, errUnavailable
 	}
 	return result, nil
+}
+
+// Wine keeps its prefix outside the scratch directory so the registry is
+// initialized once per user instead of on every signing request.
+func winePrefix() (string, error) {
+	base, e := os.UserCacheDir()
+	if e != nil {
+		return "", errSetup
+	}
+	root := filepath.Join(base, "qishui-plugin")
+	if e := os.MkdirAll(root, 0700); e != nil {
+		return "", errSetup
+	}
+	prefix := filepath.Join(root, "wine-amd64")
+	ready := filepath.Join(prefix, "system.reg")
+	initialized := func() bool {
+		info, e := os.Stat(ready)
+		return e == nil && info.Mode().IsRegular()
+	}
+	if initialized() {
+		return prefix, nil
+	}
+	// One worker creates the prefix; concurrent first requests wait for it so
+	// two wineboot processes never rewrite the registry at once.
+	if os.Mkdir(filepath.Join(root, "wine-init"), 0700) == nil {
+		defer os.Remove(filepath.Join(root, "wine-init"))
+		return prefix, nil
+	}
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		if initialized() {
+			break
+		}
+	}
+	return prefix, nil
+}
+
+func wineEnvironment(scratch, prefix string) []string {
+	list := os.Getenv("PATH")
+	if list == "" {
+		list = "/usr/local/bin:/usr/bin:/bin"
+	}
+	return []string{
+		"PATH=" + list, "HOME=" + scratch, "TMPDIR=" + scratch, "LANG=en_US.UTF-8",
+		"WINEPREFIX=" + prefix, "WINEDEBUG=-all", "WINEDLLOVERRIDES=mscoree,mshtml=",
+	}
 }

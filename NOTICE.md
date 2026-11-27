@@ -30,6 +30,8 @@ Intel macOS 构建使用官方 3.7.0 x64 更新包中未修改的 `bdms.node` �
 
 自 1.0.8 起，安装包使用本项目 Go 辅助程序与 C++ 签名器，不包含 Node 可执行文件或 JavaScript 引擎。签名器仅实现官方组件本次调用所需的 N-API 子集，不是通用 Node/N-API 运行环境。构建使用的四份官方 N-API 头文件及来源校验记录保存在 `native/signer/include`，其中 `NODE-LICENSE` 保留 Node 项目与相关贡献者的许可声明。Go 辅助程序仅使用标准库，Go 运行库许可保留为 `runtime/native/GO-LICENSE`。Windows 签名器静态链接的 C++ 标准库使用 Zig 0.15.2 工具链中的 LLVM libc++/libc++abi/展开支持；相关完整许可及固定校验记录保留在 `native/signer/licenses`，包括 Apache-2.0 with LLVM Exceptions 和历史许可声明。两个原生程序的来源与哈希记录在 `NATIVE-BUILD.json`，源码和构建配方随包提供。macOS 签名器使用本地 ad hoc 签名，不宣称 Apple 公证；官方 SDK 文件保持原样。
 
+Linux x86_64 安装包同样使用官方 3.7.0 Windows x64 `bdms.node` 与 `metasecml.dll`，由分布式的 Wine 运行时执行；不修改官方组件，也不包含 Wine 本体。该组合未经官方支持，登录、播放与签名校验需实机验收。
+
 Windows x64 实验性安装包使用官方 3.7.0 更新包中的未修改 `bdms.node` 和 `metasecml.dll`，来源为 https://lf-luna-release.qishui.com/obj/luna-release/3.7.0/452316191/SodaMusic-v3.7.0-official-win32_x64.tgz ，归档 SHA-256 为 `30fe7762ccdb3c978cd51f8ca4696aed5e8cad876d7bfc20b25168d4cd2d40ac`。原生组件权利仍归原权利人，不属于本项目 AGPL 授权。Windows 组件分别校验哈希，调用约定经官方发行包的源码映射核对；不使用官方客户端的账号、Cookie、注册表账号存储或设备序列号。
 
 Windows ARM64 构建使用 ARM64 Go worker 和 ARM64 AppContainer 启动器，官方签名组件和 C++ 签名器保持 x64，在独立子进程中通过 Windows 11 x64 转译执行；不在 ARM64 进程中加载 x64 DLL。组件来源与上面的 Windows x64 构建相同，仍逐文件固定哈希，隔离不可用时失败，不降级普通执行。此组合尚需 Windows 11 ARM64 实机验收。

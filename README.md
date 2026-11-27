@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/lane128/mygo-music-qishui?label=release)](https://github.com/lane128/mygo-music-qishui/releases/latest)
 [![License](https://img.shields.io/github/license/lane128/mygo-music-qishui)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-4b5563)
+![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-4b5563)
 
 在 [MyGo Music](https://github.com/egoist/mygo-music) 中使用汽水音乐，搜索和播放歌曲，浏览推荐、歌手与专辑，管理自己的音乐库。
 
@@ -90,12 +90,23 @@ GitHub 会去掉自定义协议（`mygo-music://`）的链接，所以上面以�
 | Intel Mac | `plugin-darwin-amd64.zip` | macOS 13+ |
 | Intel / AMD Windows 电脑 | `plugin-windows-amd64.zip` | Windows 10 / 11 x64 |
 | ARM Windows 电脑 | `plugin-windows-arm64.zip` | Windows 11 ARM64，支持 x64 转译 |
+| Linux x86_64 | `plugin-linux-amd64.zip` | 需自行安装 Wine；见下节 |
 
 ## 登录与使用
 
 扫码遇到额外验证（2046）时，macOS 与 Windows 都会打开独立的临时验证窗口。请在新窗口重新扫码，并手动完成官方安全验证。验证窗口使用 UTF-8 文档加载官方组件；账号接口确认新会话有效后才保存登录态，关闭窗口或验证失败会保留原账号。
 
 验证窗口源码在 `native/login`，macOS 使用系统 WebKit，Windows 使用 WebView2（MyGo Music 界面本身运行在 WebView2 上，无需另装），均无需另装 Node 或浏览器。构建会将对应架构的验证程序一并打包。
+
+### Linux（Wine）
+
+官方汽水客户端只有 macOS 与 Windows 版本，签名组件 `bdms.node` 没有 Linux 构建。Linux 包内置官方 Windows x64 签名器，由辅助程序在私有的临时目录中通过 [Wine](https://www.winehq.org/) 调用：
+
+- 需要系统已安装 `wine`（Arch、Fedora、Ubuntu 均可从发行版仓库安装），并把 Wine 加入 `PATH`。
+- 仅提供 `linux-amd64`；ARM64 Linux 没有可用的 Wine 转译，不提供安装包。
+- 首次签名会初始化 Wine 前缀（`~/.cache/qishui-plugin`），耗时数秒；之后每次签名约一秒。
+- 系统装有 `bubblewrap` 时，签名进程在无网络的命名空间中运行；否则不加网络隔离。
+- 扫码遇到额外验证（2046）时，Linux 没有对应的验证窗口，登录会停在该提示。Wine 生成的签名能否通过服务端校验随账号环境而异，仍待实机验收。
 
 安装后点击「登录」，使用汽水音乐 App 扫码，并在手机上确认。登录态由 MyGo Music 插件存储保存，失效后重新扫码即可。
 

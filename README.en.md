@@ -4,7 +4,7 @@
 
 [![Release](https://img.shields.io/github/v/release/lane128/mygo-music-qishui?label=release)](https://github.com/lane128/mygo-music-qishui/releases/latest)
 [![License](https://img.shields.io/github/license/lane128/mygo-music-qishui)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-4b5563)
+![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-4b5563)
 
 Use Soda Music (汽水音乐 / Qishui) in [MyGo Music](https://github.com/egoist/mygo-music) to search and play songs, explore recommendations, browse artists and albums, and manage your music library.
 
@@ -90,6 +90,7 @@ Download the appropriate package from the [latest release](https://github.com/la
 | Intel Mac | `plugin-darwin-amd64.zip` | macOS 13+ |
 | Intel / AMD Windows PC | `plugin-windows-amd64.zip` | Windows 10 / 11 x64 |
 | ARM Windows PC | `plugin-windows-arm64.zip` | Windows 11 ARM64 with x64 emulation |
+| Linux x86_64 | `plugin-linux-amd64.zip` | Requires Wine; see below |
 
 ## Sign-in and usage
 
@@ -101,6 +102,16 @@ If the QR sign-in asks for extra verification (2046), macOS and Windows open a s
 - Select an artist's name on a song to browse their songs and albums or follow them.
 - Find your playlists, saved albums, and playback history in the sidebar. Open your profile page from the account menu.
 - Use song, album, and playlist menus to like, save, download, share, and edit playlists.
+
+### Linux (Wine)
+
+The official Soda Music client ships only for macOS and Windows, and the signing component `bdms.node` has no Linux build. The Linux package carries the official Windows x64 signer and the helper runs it under [Wine](https://www.winehq.org/) inside a private temporary directory:
+
+- `wine` must be installed and on `PATH` (Arch, Fedora, and Ubuntu all package it).
+- Only `linux-amd64` is provided; ARM64 Linux has no usable Wine translation layer.
+- The first signature initializes the Wine prefix under `~/.cache/qishui-plugin` and takes a few seconds; later signatures take about a second.
+- When `bubblewrap` is installed, the signer runs in a network-less namespace; without it there is no network isolation.
+- Extra verification (2046) has no Linux window, so sign-in stops at that prompt. Whether the server accepts Wine-produced signatures still needs device testing.
 
 Some requests and playback operations require the bundled helper. Allow it to run when prompted by MyGo Music if you want to use those features. If a session expires, a rate limit is reached, or additional verification is required, the plugin displays a message and stops the affected operation.
 

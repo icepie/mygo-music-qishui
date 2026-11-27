@@ -126,7 +126,7 @@ test('signs history GET without a fabricated request body or POST digest', async
       assert.equal(url, signed.url)
       assert.equal(new URL(url).pathname, HISTORY_PATH)
       assert.equal(new URL(url).searchParams.get('count'), '1000')
-      assert.equal(new URL(url).searchParams.get('device_platform'), process.platform === 'win32' ? 'windows' : 'mac')
+      assert.equal(new URL(url).searchParams.get('device_platform'), ['win32', 'linux'].includes(process.platform) ? 'windows' : 'mac')
       assert.equal(options.method, 'GET')
       assert.equal(options.body, undefined)
       assert.equal(options.headers['X-SS-STUB'], undefined)

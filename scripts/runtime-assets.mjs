@@ -116,5 +116,7 @@ export function packageTarget(value = `${process.platform}-${process.arch}`) {
   if (value === 'darwin-amd64' || value === 'darwin-x64') return { platform: 'darwin', arch: 'amd64', windows: false }
   if (value === 'windows-amd64' || value === 'win32-x64') return { platform: 'windows', arch: 'amd64', windows: true }
   if (value === 'windows-arm64' || value === 'win32-arm64') return { platform: 'windows', arch: 'arm64', windows: true }
-  throw new Error('Supported package targets: darwin-arm64, darwin-amd64, windows-amd64, windows-arm64. Windows ARM64 requires Windows 11 x64 emulation; Linux needs a supported signing backend. No x32/386 host is listed by MyGO.')
+  // The official 3.7.0 SDK has no Linux build; the Windows x64 signer runs under Wine.
+  if (value === 'linux-amd64' || value === 'linux-x64') return { platform: 'linux', arch: 'amd64', windows: false, linux: true }
+  throw new Error('Supported package targets: darwin-arm64, darwin-amd64, windows-amd64, windows-arm64, linux-amd64. Windows ARM64 requires Windows 11 x64 emulation; Linux runs the Windows x64 signer under Wine, so no ARM64 package exists. No x32/386 host is listed by MyGO.')
 }

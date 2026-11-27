@@ -68,7 +68,7 @@ test('signs precise recommendation bodies and preserves large scene and track ID
     fetch: async (url, options) => {
       assert.equal(new URL(url).pathname, '/luna/pc/feed/song-tab')
       assert.equal(url, signed.url)
-      assert.equal(new URL(url).searchParams.get('device_platform'), process.platform === 'win32' ? 'windows' : 'mac')
+      assert.equal(new URL(url).searchParams.get('device_platform'), ['win32', 'linux'].includes(process.platform) ? 'windows' : 'mac')
       assert.equal(options.method, 'POST')
       assert.equal(options.redirect, 'error')
       assert.match(options.body, /"scene_mode_id":9223372036854775807/)
